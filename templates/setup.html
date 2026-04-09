@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>微信技能蒸馏 - 处理配置</title>
+<link rel="stylesheet" href="/static/css/wechat.css">
+</head>
+<body>
+<div class="page-container">
+  <div class="header">
+    <div class="header-icon">⚙️</div>
+    <h1>处理配置</h1>
+    <p class="subtitle">配置 AI 接口，开始蒸馏</p>
+  </div>
+
+  <div class="card" id="configCard">
+    <h3>目标人物</h3>
+    <div class="target-badge" id="targetBadge">加载中...</div>
+
+    <h3 style="margin-top:24px">LLM 接口配置</h3>
+    <p class="tip">支持 OpenAI / DeepSeek / 智谱 / 通义 等兼容接口</p>
+
+    <div class="form-group">
+      <label>Base URL</label>
+      <input type="text" id="baseUrl" placeholder="https://api.openai.com/v1" class="input-field">
+    </div>
+    <div class="form-group">
+      <label>API Key</label>
+      <input type="password" id="apiKey" placeholder="sk-..." class="input-field">
+    </div>
+    <div class="form-group">
+      <label>模型名称</label>
+      <input type="text" id="modelName" placeholder="gpt-4o-mini" class="input-field">
+      <div class="model-hints">
+        <span class="hint-chip" onclick="setModel('gpt-4o-mini')">gpt-4o-mini</span>
+        <span class="hint-chip" onclick="setModel('gpt-4o')">gpt-4o</span>
+        <span class="hint-chip" onclick="setModel('deepseek-chat')">deepseek-chat</span>
+        <span class="hint-chip" onclick="setModel('glm-4-flash')">glm-4-flash</span>
+        <span class="hint-chip" onclick="setModel('qwen-plus')">qwen-plus</span>
+      </div>
+    </div>
+
+    <button class="btn btn-primary btn-lg" id="startBtn" onclick="startProcess()">
+      开始蒸馏 🚀
+    </button>
+  </div>
+
+  <!-- 处理进度 -->
+  <div class="card" id="progressCard" style="display:none">
+    <h3>处理中...</h3>
+    <div class="progress-steps">
+      <div class="step" id="step1">📋 解析清洗消息</div>
+      <div class="step" id="step2">✂️ 智能分块</div>
+      <div class="step" id="step3">🧠 向量化（首次需下载模型 ~84MB）</div>
+      <div class="step" id="step4">💾 存入向量数据库</div>
+      <div class="step" id="step5">🎨 分析说话风格</div>
+      <div class="step" id="step6">📝 生成专属 Prompt</div>
+    </div>
+    <div class="progress-bar" style="margin-top:16px">
+      <div class="progress-fill" id="mainFill" style="width:0%"></div>
+    </div>
+    <div class="progress-label" id="progressLabel">准备中...</div>
+  </div>
+
+  <!-- 完成 -->
+  <div class="card success-card" id="successCard" style="display:none">
+    <div class="success-icon">✅</div>
+    <h3>蒸馏完成！</h3>
+    <p id="successDesc"></p>
+    <button class="btn btn-primary btn-lg" id="chatBtn">开始对话 💬</button>
+  </div>
+</div>
+
+<script>
+const urlParams = new URLSearchParams(window.location.search);
+const sid = location.pathname.split('/').pop();
+const target = urlParams.get('target') || sessionStorage.getItem('target_speaker') || '未知';
+let polling = null;
+
+document.getElementById('targetBadge').textContent = target;
+
+// 加载现有 LLM 配置
+fetch('/api/config')
+  .then(r => r.json())
+  .then(cfg => {
+    if (cfg.base_url) document.getElementById('baseUrl').value = cfg.base_url;
+    if (cfg.model) document.getElementById('modelName').value = cfg.model;
+  });
+
+function setModel(name) {
+  document.getElementById('modelName').value = name;
+}
+
+function startProcess() {
+  const baseUrl = document.getElementById('baseUrl').value.trim();
+  const apiKey = document.getElementById('apiKey').value.trim();
+  const model = document.getElementById('modelName').value.trim();
+
+  if (!apiKey) {
+    alert('请填写 API Key');
+    return;
+  }
+
+  document.getElementById('configCard').style.display = 'none';
+  document.getElementById('progressCard').style.display = 'block';
+
+  fetch('/api/process', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      session_id: sid,
+      target_speaker: target,
+      llm_config: { base_url: baseUrl, api_key: apiKey, model: model }
+    })
+  })
+  .then(r => r.json())
+  .then(data => {
+    if (data.error) { alert('启动失败：' + data.error); return; }
+    polling = setInterval(pollProgress, 1500);
+  });
+}
+
+function pollProgress() {
+  fetch('/api/status/' + sid)
+    .then(r => r.json())
+    .then(data => {
+      const p = data.progress || 0;
+      document.getElementById('mainFill').style.width = p + '%';
+
+      // 更新步骤状态
+      const steps = [
+        {id: 'step1', min: 10},
+        {id: 'step2', min: 25},
+        {id: 'step3', min: 40},
+        {id: 'step4', min: 72},
+        {id: 'step5', min: 85},
+        {id: 'step6', min: 95},
+      ];
+      steps.forEach(s => {
+        const el = document.getElementById(s.id);
+        if (p >= s.min + 5) el.classList.add('done');
+        else if (p >= s.min) el.classList.add('active');
+      });
+
+      document.getElementById('progressLabel').textContent = p + '%';
+
+      if (data.status === 'ready') {
+        clearInterval(polling);
+        showSuccess(data);
+      } else if (data.status === 'error') {
+        clearInterval(polling);
+        alert('处理出错：' + data.error);
+      }
+    });
+}
+
+function showSuccess(data) {
+  document.getElementById('progressCard').style.display = 'none';
+  document.getElementById('successCard').style.display = 'block';
+  document.getElementById('successDesc').textContent =
+    '已蒸馏 ' + (data.chunk_count || 0) + ' 个知识片段，可以开始和 ' + target + ' 对话了！';
+  document.getElementById('chatBtn').onclick = () => {
+    window.location.href = '/chat/' + sid;
+  };
+}
+</script>
+</body>
+</html>

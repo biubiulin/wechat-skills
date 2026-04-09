@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>微信技能蒸馏 - 对话</title>
+<link rel="stylesheet" href="/static/css/wechat.css">
+</head>
+<body class="chat-body">
+
+<!-- 顶部导航栏（微信风格）-->
+<div class="wechat-nav">
+  <button class="nav-back" onclick="history.back()">‹</button>
+  <span class="nav-title" id="navTitle">加载中...</span>
+  <div class="nav-placeholder"></div>
+</div>
+
+<!-- 聊天消息区 -->
+<div class="chat-area" id="chatArea">
+  <div class="chat-tip">和 <span id="targetName"></span> 开始对话吧</div>
+</div>
+
+<!-- 底部输入栏 -->
+<div class="chat-input-bar">
+  <textarea
+    id="inputBox"
+    class="chat-input"
+    placeholder="输入消息..."
+    rows="1"
+    onkeydown="handleKeydown(event)"
+  ></textarea>
+  <button class="send-btn" id="sendBtn" onclick="sendMsg()">发送</button>
+</div>
+
+<script>
+const sid = location.pathname.split('/').pop();
+let sending = false;
+let targetName = '';
+
+// 读取目标人物名
+fetch('/api/status/' + sid)
+  .then(r => r.json())
+  .then(() => {
+    // 从 sessionStorage 读取
+    targetName = sessionStorage.getItem('target_speaker') || '对方';
+    document.getElementById('navTitle').textContent = targetName;
+    document.getElementById('targetName').textContent = targetName;
+  });
+
+// 自动高度调整
+const inputBox = document.getElementById('inputBox');
+inputBox.addEventListener('input', () => {
+  inputBox.style.height = 'auto';
+  inputBox.style.height = Math.min(inputBox.scrollHeight, 120) + 'px';
+});
+
+function handleKeydown(e) {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    sendMsg();
+  }
+}
+
+function addMsg(role, text, streaming) {
+  const area = document.getElementById('chatArea');
+  const wrapper = document.createElement('div');
+  wrapper.className = 'msg-wrapper ' + (role === 'user' ? 'msg-right' : 'msg-left');
+
+  const avatar = document.createElement('div');
+  avatar.className = 'avatar';
+  avatar.textContent = role === 'user' ? '我' : (targetName ? targetName[0] : 'A');
+
+  const bubble = document.createElement('div');
+  bubble.className = 'bubble ' + (role === 'user' ? 'bubble-user' : 'bubble-bot');
+
+  if (streaming) {
+    bubble.id = 'streaming-bubble';
+    bubble.textContent = '';
+  } else {
+    bubble.textContent = text;
+  }
+
+  if (role === 'user') {
+    wrapper.appendChild(bubble);
+    wrapper.appendChild(avatar);
+  } else {
+    wrapper.appendChild(avatar);
+    wrapper.appendChild(bubble);
+  }
+
+  area.appendChild(wrapper);
+  area.scrollTop = area.scrollHeight;
+  return bubble;
+}
+
+function setLoading(on) {
+  sending = on;
+  document.getElementById('sendBtn').disabled = on;
+  document.getElementById('inputBox').disabled = on;
+}
+
+function sendMsg() {
+  if (sending) return;
+  const q = inputBox.value.trim();
+  if (!q) return;
+
+  inputBox.value = '';
+  inputBox.style.height = 'auto';
+
+  addMsg('user', q);
+  setLoading(true);
+
+  // 流式 SSE
+  const bubble = addMsg('bot', '', true);
+  const url = `/api/chat/stream?session_id=${encodeURIComponent(sid)}&question=${encodeURIComponent(q)}`;
+  const es = new EventSource(url);
+  let fullText = '';
+
+  es.onmessage = function(e) {
+    if (e.data === '[DONE]') {
+      es.close();
+      setLoading(false);
+      bubble.removeAttribute('id');
+      return;
+    }
+    try {
+      const payload = JSON.parse(e.data);
+      if (payload.error) {
+        bubble.textContent = '出错：' + payload.error;
+        es.close();
+        setLoading(false);
+        return;
+      }
+      fullText += (payload.text || '');
+      bubble.textContent = fullText;
+      document.getElementById('chatArea').scrollTop = document.getElementById('chatArea').scrollHeight;
+    } catch(err) {}
+  };
+
+  es.onerror = function() {
+    es.close();
+    if (!fullText) bubble.textContent = '连接出错，请检查网络或 LLM 配置';
+    setLoading(false);
+  };
+}
+</script>
+</body>
+</html>

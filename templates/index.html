@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>微信技能蒸馏 - 上传聊天记录</title>
+<link rel="stylesheet" href="/static/css/wechat.css">
+</head>
+<body>
+<div class="page-container">
+  <div class="header">
+    <div class="header-icon">💬</div>
+    <h1>微信技能蒸馏</h1>
+    <p class="subtitle">上传聊天记录，生成专属 AI 分身</p>
+  </div>
+
+  <div class="card upload-card">
+    <div class="upload-zone" id="uploadZone">
+      <div class="upload-icon">📂</div>
+      <p class="upload-hint">拖拽文件到此处，或点击选择</p>
+      <p class="upload-sub">支持 .txt / .csv 格式，最大 50MB</p>
+      <input type="file" id="fileInput" accept=".txt,.csv" hidden>
+      <button class="btn btn-primary" onclick="document.getElementById('fileInput').click()">选择文件</button>
+    </div>
+
+    <div class="format-tips">
+      <h4>支持的格式示例</h4>
+      <div class="format-example">
+        <strong>TXT 格式：</strong>
+        <pre>2023-01-01 10:00:00 小明
+你好，这个问题我研究过...
+
+2023-01-01 10:01:00 小红
+那你的思路是什么？</pre>
+      </div>
+      <div class="format-example">
+        <strong>CSV 格式：</strong>
+        <pre>时间,发言人,内容
+2023-01-01 10:00:00,小明,你好啊</pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- 上传进度 -->
+  <div class="card" id="uploadProgress" style="display:none">
+    <div class="progress-label">解析中...</div>
+    <div class="progress-bar"><div class="progress-fill" id="uploadFill"></div></div>
+  </div>
+
+  <!-- 预览结果 -->
+  <div class="card" id="previewCard" style="display:none">
+    <h3>解析预览 <span class="badge" id="totalBadge"></span></h3>
+    <table class="preview-table" id="previewTable">
+      <thead><tr><th>时间</th><th>发言人</th><th>内容</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <div class="speaker-select">
+      <p>识别到以下发言人，请选择要蒸馏的目标：</p>
+      <div class="speaker-chips" id="speakerChips"></div>
+    </div>
+    <button class="btn btn-primary btn-lg" id="nextBtn" onclick="goSetup()" disabled>下一步：配置并处理 →</button>
+  </div>
+</div>
+
+<script>
+let sessionId = null;
+let selectedSpeaker = null;
+
+// 拖拽上传
+const zone = document.getElementById('uploadZone');
+zone.addEventListener('dragover', e => { e.preventDefault(); zone.classList.add('dragover'); });
+zone.addEventListener('dragleave', () => zone.classList.remove('dragover'));
+zone.addEventListener('drop', e => {
+  e.preventDefault();
+  zone.classList.remove('dragover');
+  const file = e.dataTransfer.files[0];
+  if (file) uploadFile(file);
+});
+document.getElementById('fileInput').addEventListener('change', e => {
+  if (e.target.files[0]) uploadFile(e.target.files[0]);
+});
+
+function uploadFile(file) {
+  const formData = new FormData();
+  formData.append('file', file);
+
+  document.getElementById('uploadProgress').style.display = 'block';
+  animateFill('uploadFill', 80);
+
+  fetch('/api/upload', { method: 'POST', body: formData })
+    .then(r => r.json())
+    .then(data => {
+      document.getElementById('uploadProgress').style.display = 'none';
+      if (data.error) { alert('上传失败：' + data.error); return; }
+      sessionId = data.session_id;
+      showPreview(data);
+    })
+    .catch(e => { alert('网络错误：' + e); });
+}
+
+function animateFill(id, target) {
+  let v = 0;
+  const el = document.getElementById(id);
+  const iv = setInterval(() => {
+    v = Math.min(v + 5, target);
+    el.style.width = v + '%';
+    if (v >= target) clearInterval(iv);
+  }, 30);
+}
+
+function showPreview(data) {
+  document.getElementById('previewCard').style.display = 'block';
+  document.getElementById('totalBadge').textContent = data.total_messages + ' 条消息';
+
+  const tbody = document.querySelector('#previewTable tbody');
+  tbody.innerHTML = '';
+  (data.preview || []).forEach(m => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td class="ts">${m.timestamp}</td><td class="sp">${m.speaker}</td><td>${m.content}</td>`;
+    tbody.appendChild(tr);
+  });
+
+  const chips = document.getElementById('speakerChips');
+  chips.innerHTML = '';
+  (data.speakers || []).forEach(sp => {
+    const btn = document.createElement('button');
+    btn.className = 'chip';
+    btn.textContent = sp;
+    btn.onclick = () => selectSpeaker(sp, btn);
+    chips.appendChild(btn);
+  });
+}
+
+function selectSpeaker(sp, btn) {
+  selectedSpeaker = sp;
+  document.querySelectorAll('.chip').forEach(c => c.classList.remove('active'));
+  btn.classList.add('active');
+  document.getElementById('nextBtn').disabled = false;
+}
+
+function goSetup() {
+  if (!sessionId || !selectedSpeaker) return;
+  sessionStorage.setItem('target_speaker', selectedSpeaker);
+  window.location.href = '/setup/' + sessionId + '?target=' + encodeURIComponent(selectedSpeaker);
+}
+</script>
+</body>
+</html>
